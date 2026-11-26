@@ -176,6 +176,45 @@ describe("sendManychatSequencePaced (interleaved delivery)", () => {
     expect(texts).toEqual(["love that"]);
   });
 
+  it("finishes the reply when the lead writes mid-trickle (hurry), never dropping bubbles", async () => {
+    // Live 2026-11-26: the lead typed "Thanks" between bubbles and the newer answer landed
+    // in the middle of this reply. "hurry" sends everything left, in order, with no gaps.
+    const items: PacedItem[] = [
+      { kind: "text", text: "one" },
+      { kind: "text", text: "two" },
+      { kind: "flow", flowNs: "F" },
+      { kind: "text", text: "three" },
+    ];
+    let checks = 0;
+    const res = await sendManychatSequencePaced({
+      ...base,
+      items,
+      shouldAbort: async () => {
+        checks++;
+        return "hurry";
+      },
+    });
+    expect(res).toEqual({ aborted: false });
+    expect(calls).toEqual(["text", "text", "flow", "text"]);
+    expect(checks).toBe(3); // still re-checked before each follow-on item (mute/takeover)
+  });
+
+  it("a takeover after hurry still stops the rest", async () => {
+    const items: PacedItem[] = [
+      { kind: "text", text: "one" },
+      { kind: "text", text: "two" },
+      { kind: "text", text: "three" },
+    ];
+    const answers: Array<boolean | "hurry"> = ["hurry", true];
+    const res = await sendManychatSequencePaced({
+      ...base,
+      items,
+      shouldAbort: async () => answers.shift() ?? false,
+    });
+    expect(res).toEqual({ aborted: true });
+    expect(calls).toEqual(["text", "text"]);
+  });
+
   it("stops before a flow when shouldAbort fires (no link sends after takeover)", async () => {
     const items: PacedItem[] = [
       { kind: "text", text: "one" },

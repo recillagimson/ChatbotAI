@@ -5,6 +5,7 @@ import { createClient, getCurrentUser } from "@/lib/supabase/server";
 import { requireSuperadmin } from "@/lib/admin";
 import { ConversationActions } from "@/components/dashboard/conversation-actions";
 import { ConversationReplyBox } from "@/components/dashboard/conversation-reply-box";
+import { PromisedFollowupEditor } from "@/components/dashboard/promised-followup-editor";
 import { formatPhone } from "@/lib/lead-contact";
 import { ChatScroll } from "@/components/dashboard/chat-scroll";
 import { CorrectReplyButton } from "@/components/dashboard/correct-reply-button";
@@ -211,6 +212,16 @@ export default async function ConversationDetailPage({
                 </a>
               ) : null}
             </p>
+          ) : null}
+          {/* Only once the 2026-10-20 migration adds the column (select * omits it before). */}
+          {"follow_up_on" in conversation ? (
+            <PromisedFollowupEditor
+              key={`${conversation.follow_up_on ?? ""}|${conversation.follow_up_done_at ?? ""}`}
+              conversationId={conversation.id}
+              on={conversation.follow_up_on ?? null}
+              note={conversation.follow_up_note ?? null}
+              done={!!conversation.follow_up_done_at}
+            />
           ) : null}
           </>
         }

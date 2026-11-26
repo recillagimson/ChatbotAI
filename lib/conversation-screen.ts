@@ -230,6 +230,10 @@ export function decideDisqualify(input: {
   outcome: ScreenOutcome;
   engaged: boolean;
   strikes: number | null | undefined;
+  /** The rejection is unmistakable (lib/rejection-detect.ts: a plain "not interested",
+   *  an insult, or a "no thanks" the screen also read as a rejection). No grace strike:
+   *  a person who said no must not get another reply or a follow-up. */
+  certain?: boolean;
 }): DisqualifyAction {
   const { outcome, engaged } = input;
   const strikes = typeof input.strikes === "number" ? input.strikes : null;
@@ -241,8 +245,10 @@ export function decideDisqualify(input: {
   // blast is unmistakable, and the engaged-lead `bot` downgrade already ran upstream.
   if (outcome === "bot" || outcome === "spam") return { kind: "silence", tag: "bot" };
   // outcome === "disqualified": soft-strike an engaged lead's FIRST signal, but only
-  // when the counter is available (post-migration); otherwise silence as before.
-  if (engaged && strikes !== null && strikes < 1) {
+  // when the counter is available (post-migration); otherwise silence as before. A
+  // certain rejection skips the grace: the strike exists for model misreads of venting,
+  // not for someone who plainly said "not interested".
+  if (engaged && strikes !== null && strikes < 1 && !input.certain) {
     return { kind: "soft", strikes: strikes + 1 };
   }
   return { kind: "silence", tag: "disqualified" };

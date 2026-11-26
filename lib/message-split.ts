@@ -16,6 +16,20 @@ export const MAX_BUBBLES = (() => {
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 6;
 })();
 
+/** The per-bot choices offered in the admin card ("Messages per reply"). */
+export const MAX_BUBBLES_CHOICES = [1, 2, 3, 4, 6] as const;
+
+/**
+ * A bot's own cap on separate DMs per reply (chatbots.max_bubbles). Missing, null or
+ * anything outside 1..10 falls back to the platform default, so an unmigrated database
+ * or a bad value behaves exactly as before. 1 = every reply goes out as ONE message
+ * (its paragraphs kept, separated by blank lines).
+ */
+export function resolveMaxBubbles(value: unknown): number {
+  const n = typeof value === "number" ? value : Number.NaN;
+  return Number.isInteger(n) && n >= 1 && n <= 10 ? n : MAX_BUBBLES;
+}
+
 /**
  * Hard cap per bubble. Instagram silently drops a DM over ~1000 chars, so any
  * longer segment is sub-split before sending.

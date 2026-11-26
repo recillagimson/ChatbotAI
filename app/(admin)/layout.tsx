@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { createClient, getRealUser } from "@/lib/supabase/server";
 import { requireSuperadmin } from "@/lib/admin";
 import { AdminSidebar, AdminMobileHeader } from "@/components/admin/admin-sidebar";
+import { countDuePromisedFollowups } from "@/lib/promised-followups-server";
+import { todayIso } from "@/lib/promised-followups";
 import type { Metadata } from "next";
 
 // Defense in depth: /admin is already gated to superadmins, but a layout-level
@@ -27,7 +29,7 @@ export default async function AdminLayout({
   // Requests count "approved" too: an approved request is NOT live until someone
   // publishes it, and counting only "pending" hid exactly the forgotten ones.
   const supabase = await createClient();
-  const [{ count: requests }, { count: feedback }] = await Promise.all([
+  const [{ count: requests }, { count: feedback }, followups] = await Promise.all([
     supabase
       .from("change_requests")
       .select("id", { count: "exact", head: true })
@@ -36,8 +38,9 @@ export default async function AdminLayout({
       .from("feedback")
       .select("id", { count: "exact", head: true })
       .eq("status", "new"),
+    countDuePromisedFollowups(supabase, todayIso()),
   ]);
-  const counts = { requests: requests ?? 0, feedback: feedback ?? 0 };
+  const counts = { requests: requests ?? 0, feedback: feedback ?? 0, followups: followups ?? 0 };
 
   return (
     // Pin the shell to the viewport so the rail stays put and only the main

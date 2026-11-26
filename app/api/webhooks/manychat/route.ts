@@ -18,7 +18,7 @@ import {
 import { generateReply } from "@/lib/anthropic";
 import { resolveAiReply, responseChannelReply } from "@/lib/ai-reply";
 import { planLinkFlow, linkSentMarker, planDeliveryBubbles, type LinkFlowDelivery } from "@/lib/link-flow";
-import { splitIntoMessages } from "@/lib/message-split";
+import { splitIntoMessages, resolveMaxBubbles } from "@/lib/message-split";
 import { buildKbBlock } from "@/lib/retrieval";
 import { renderTrainedResponses } from "@/lib/training";
 import { findAssetDirectives } from "@/lib/ai-media";
@@ -48,6 +48,7 @@ import {
 } from "@/lib/user-controls";
 import { sanitizeReply } from "@/lib/sanitize";
 import { classifyConversation } from "@/lib/conversation-classify";
+import { followUpWrite } from "@/lib/promised-followups";
 import { insertMessageReturningId, markDeliveryFailed } from "@/lib/delivery";
 import { retrySupabase } from "@/lib/retry";
 import { welcomeAction, coerceKeywords } from "@/lib/welcome";
@@ -56,6 +57,7 @@ import { matchesResetKeyword } from "@/lib/reset-keyword";
 import { resetConversation } from "@/lib/reset-conversation";
 import { screenDisqualify, decideDisqualify, type ScreenOutcome } from "@/lib/conversation-screen";
 import { detectSpam } from "@/lib/spam-detect";
+import { detectRejection } from "@/lib/rejection-detect";
 import { syncNoFollowupFlag } from "@/lib/followup-flag";
 import { followupBlocked } from "@/lib/followup";
 import { resolveTagWrite, CONVERSATION_TAGS, TAG_RANK, type ConversationTag } from "@/lib/conversation-tags";
@@ -1808,6 +1810,8 @@ export async function POST(request: NextRequest) {
     /** The first resolved picture, which the response path returns for the flow to send. */
     picture: ResponsePicture | null;
     tagWork?: Promise<void>;
+    /** ISO time just before the reply row was stored (lead rows after it arrived mid-delivery). */
+    persistedAt?: string;
   } | null> => {
     // 6e. Process any inbound media (network): transcribe audio/video, read
     // documents, encode images for vision. Runs here (background for push
@@ -1992,16 +1996,27 @@ export async function POST(request: NextRequest) {
       // mid-conversation - and we skip the model call. Pure + fail-open (any error ->
       // not spam -> the AI screen still runs, so a real lead is never wrongly silenced).
       const spamHit = detectSpam(effectiveMessage);
+      // Deterministic "not interested" / insult floor (lib/rejection-detect.ts). A plain
+      // refusal or an insult aimed at us is final on the FIRST message - no reply, no
+      // grace strike, no follow-ups. A bare "no thanks" still asks the AI screen (it can
+      // decline a small offer), but if the screen agrees it is final too.
+      const rejection = detectRejection(effectiveMessage);
+      let certainRejection = false;
       let outcome: ScreenOutcome;
       if (spamHit.isSpam) {
         console.warn("[manychat-webhook] deterministic promo/referral spam - silencing", { conversationId, patterns: spamHit.patterns });
         outcome = "spam";
+      } else if (rejection === "rejection" || rejection === "abuse") {
+        console.warn("[manychat-webhook] deterministic rejection - silencing", { conversationId, rejection });
+        outcome = "disqualified";
+        certainRejection = true;
       } else {
         ({ outcome } = await screenDisqualify({
           message: effectiveMessage,
           lastBotMessage,
           usage: usageTag(supabase, chatbot, "ai_call_screen"),
         }));
+        certainRejection = rejection === "decline" && outcome === "disqualified";
       }
       // A `bot` (automated-sender) verdict only makes sense at first contact. Once the
       // assistant has had genuine back-and-forth with this person (a prior assistant
@@ -2027,7 +2042,12 @@ export async function POST(request: NextRequest) {
       const engaged = Boolean(lastBotMessage);
       const priorStrikes =
         typeof existing?.disqualify_strikes === "number" ? existing.disqualify_strikes : undefined;
-      const action = decideDisqualify({ outcome, engaged, strikes: priorStrikes });
+      const action = decideDisqualify({
+        outcome,
+        engaged,
+        strikes: priorStrikes,
+        certain: certainRejection,
+      });
 
       if (action.kind === "clear") {
         // The lead re-engaged after an earlier lone strike - forgive it (best-effort;
@@ -2352,6 +2372,9 @@ export async function POST(request: NextRequest) {
     console.log(
       `[manychat-webhook] kb mode=${kb.mode} chunks=${kb.chunks} topSim=${kb.topSimilarity ?? "-"} bot=${chatbot.id} platform=${platform}`
     );
+    // Any lead message stored after this moment arrived while this reply was being
+    // delivered; the paced sender uses it to finish this reply without gaps (see 9b).
+    const persistedAt = new Date().toISOString();
     if (replyText) {
       await supabase.from("messages").insert({
         conversation_id: conversationId!,
@@ -2450,14 +2473,40 @@ export async function POST(request: NextRequest) {
           // A silent turn (the model chose to say nothing) is flagged the same way.
           // resolveTagWrite still protects terminal/stickier tags, so this never clobbers a
           // subscribed/disqualified/bot thread.
-          const { tag, startOn, startNote } = handoff.handoff || silent
-            ? { tag: "needs_human" as ConversationTag, startOn: null, startNote: null }
+          const { tag, startOn, startNote, followUpOn, followUpNote } = handoff.handoff || silent
+            ? {
+                tag: "needs_human" as ConversationTag,
+                startOn: null,
+                startNote: null,
+                followUpOn: null,
+                followUpNote: null,
+              }
             : await classifyConversation({
                 userMessage,
                 botReply,
                 today,
                 usage: usageTag(supabase, chatbot, "ai_call_tags"),
               });
+          // A promised follow-up date ("Friday when I get paid") is stored on its own,
+          // whatever the tag, so a later needs_human flip can't erase it the way it
+          // clears start_on. Same date twice = no write, so a dismissed promise stays
+          // dismissed. Fail-open: before the migration the write just logs.
+          if (tag !== "subscribed") {
+            const followUp = followUpWrite(
+              existing,
+              followUpOn ? { on: followUpOn, note: followUpNote } : null
+            );
+            if (followUp) {
+              const { error: followUpErr } = await supabase
+                .from("conversations")
+                .update(followUp)
+                .eq("id", conversationId!)
+                .is("confirmed_at", null);
+              if (followUpErr) {
+                console.error("[manychat-webhook] follow-up date write failed", followUpErr);
+              }
+            }
+          }
           if (tag === "subscribed") {
             await supabase
               .from("conversations")
@@ -2524,7 +2573,7 @@ export async function POST(request: NextRequest) {
       })();
     }
 
-    return { text: replyText, deliver: linkPlan.deliver, resolvedAssets, picture, tagWork };
+    return { text: replyText, deliver: linkPlan.deliver, resolvedAssets, picture, tagWork, persistedAt };
   };
 
   // 10. Deliver. Two paths depending on whether the channel has a ManyChat send API:
@@ -2582,7 +2631,10 @@ export async function POST(request: NextRequest) {
         // keys are absent from resolvedAssets, so they collapse into the surrounding text)
         // and coalesces consecutive media into one send so a "numbered set" still lands in a
         // single ManyChat message.
-        const items: PacedItem[] = buildPacedItems(planDeliveryBubbles(deliver), resolvedAssets);
+        const items: PacedItem[] = buildPacedItems(
+          planDeliveryBubbles(deliver, resolveMaxBubbles(chatbot.max_bubbles)),
+          resolvedAssets
+        );
         try {
           if (items.length > 0) {
             // Paced even for a single item: a human-like typing delay before the reply
@@ -2592,7 +2644,7 @@ export async function POST(request: NextRequest) {
             // took over / a newer run superseded this one, and stop the rest if so (mirrors
             // the pre-push re-check at 8c). Read-once, retry-once on null, fail-open.
             // pace=false (pacing disabled) still delivers in order with no gaps.
-            const shouldAbort = async (): Promise<boolean | "superseded"> => {
+            const shouldAbort = async (): Promise<boolean | "hurry"> => {
               const read = async () =>
                 (
                   await supabase
@@ -2605,13 +2657,24 @@ export async function POST(request: NextRequest) {
               if (!fresh) fresh = await read();
               if (!fresh) return false; // transient blip → keep sending (fail-open)
               if (shouldStandDown(fresh)) return true; // lead muted or owner took over
-              // Superseded: this run released its own claim before pacing, so a
-              // non-null token that isn't ours means a newer inbound now owns the reply.
-              // "superseded" (not true): the leftover bubbles are dropped, but a link
-              // this reply already recorded as sent (a flow, or a bubble with a URL)
-              // still goes out.
+              // The lead wrote again while this reply was still trickling out (a newer run
+              // owns the claim, or a newer lead row exists - the claim alone misses it once
+              // that run has released it). Finish THIS reply now with no more gaps rather
+              // than dropping its last bubbles (often the question) or letting the newer
+              // answer land between them (live 2026-11-26: "Thanks" was answered in the
+              // middle of the bot's 4-part reply). The newer run still answers afterwards.
               if (fresh.reply_claimed_for && fresh.reply_claimed_for !== inboundId) {
-                return "superseded";
+                return "hurry";
+              }
+              if (result.persistedAt) {
+                const { data: newer } = await supabase
+                  .from("messages")
+                  .select("id")
+                  .eq("conversation_id", conversationId!)
+                  .eq("role", "user")
+                  .gt("created_at", result.persistedAt)
+                  .limit(1);
+                if (newer && newer.length > 0) return "hurry";
               }
               return false;
             };

@@ -13,6 +13,7 @@ import { openaiChat } from "./openai";
 import type { AiUsageTag } from "./usage-log";
 import { isTag, type ConversationTag } from "./conversation-tags";
 import { MODELS } from "./model-tiers";
+import { cleanFollowUpNote, parseFollowUpDate } from "./promised-followups";
 
 const CLASSIFY_MODEL = MODELS.classifier();
 
@@ -38,7 +39,22 @@ export interface ClassifyResult {
   startOn: string | null;
   /** The human phrase the lead used ("Wednesday", "next month") - starting_later only. */
   startNote: string | null;
+  /**
+   * The day the lead committed to pay, join or get back in touch, whatever the tag
+   * (lib/promised-followups.ts). A starting_later date counts as one.
+   */
+  followUpOn: string | null;
+  /** Their reason in a few words ("payday", "retirement deposit"). */
+  followUpNote: string | null;
 }
+
+const EMPTY: ClassifyResult = {
+  tag: "lead",
+  startOn: null,
+  startNote: null,
+  followUpOn: null,
+  followUpNote: null,
+};
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -57,21 +73,49 @@ export function parseClassification(
   raw: string | null | undefined,
   today?: string
 ): ClassifyResult {
-  const fallback: ClassifyResult = { tag: "lead", startOn: null, startNote: null };
-  if (!raw) return fallback;
+  if (!raw) return { ...EMPTY };
   let obj: unknown;
   try {
     // Tolerate code fences / stray prose around the JSON object.
     const match = raw.match(/\{[\s\S]*\}/);
     obj = JSON.parse(match ? match[0] : raw);
   } catch {
-    return fallback;
+    return { ...EMPTY };
   }
-  if (!obj || typeof obj !== "object") return fallback;
+  if (!obj || typeof obj !== "object") return { ...EMPTY };
   const rec = obj as Record<string, unknown>;
   const tagRaw = typeof rec.tag === "string" ? rec.tag.trim().toLowerCase() : "";
-  const tag: ConversationTag = isTag(tagRaw) ? tagRaw : "lead";
-  if (tag !== "starting_later") return { tag, startOn: null, startNote: null };
+  const parsedTag: ConversationTag = isTag(tagRaw) ? tagRaw : "lead";
+
+  // The promised follow-up date is read on its own, whatever the tag. Without
+  // `today` it can't be bounded, so it is dropped rather than trusted.
+  let followUpOn = today ? parseFollowUpDate(rec.follow_up_on, today) : null;
+  let followUpNote = followUpOn ? cleanFollowUpNote(rec.follow_up_note) : null;
+
+  const start = parseStart(parsedTag, rec, today);
+  const tag = start ? "starting_later" : parsedTag === "starting_later" ? "lead" : parsedTag;
+  // A deferred start is a promise too: when the model gave no separate follow-up
+  // date, the start date stands in for it.
+  if (!followUpOn && start && today && parseFollowUpDate(start.startOn, today)) {
+    followUpOn = start.startOn;
+    followUpNote = start.startNote;
+  }
+  return {
+    tag,
+    startOn: start?.startOn ?? null,
+    startNote: start?.startNote ?? null,
+    followUpOn,
+    followUpNote,
+  };
+}
+
+/** The starting_later date, or null when the tag isn't starting_later or the date fails. */
+function parseStart(
+  tag: ConversationTag,
+  rec: Record<string, unknown>,
+  today?: string
+): { startOn: string; startNote: string | null } | null {
+  if (tag !== "starting_later") return null;
   const startOn = typeof rec.start_on === "string" && ISO_DATE_RE.test(rec.start_on.trim())
     ? rec.start_on.trim()
     : null;
@@ -80,13 +124,13 @@ export function parseClassification(
     : null;
   // A deferred start REQUIRES a concrete resolved date. No date = vague "later" =
   // keep chasing (lead), never pause the drip.
-  if (!startOn) return fallback;
+  if (!startOn) return null;
   // Reject a date in the past or beyond the near-term horizon (a misread duration).
   if (today) {
     const delta = daysBetween(today, startOn);
-    if (Number.isNaN(delta) || delta < 0 || delta > START_HORIZON_DAYS) return fallback;
+    if (Number.isNaN(delta) || delta < 0 || delta > START_HORIZON_DAYS) return null;
   }
-  return { tag, startOn, startNote };
+  return { startOn, startNote };
 }
 
 export async function classifyConversation(opts: {
@@ -97,7 +141,7 @@ export async function classifyConversation(opts: {
   usage?: AiUsageTag;
 }): Promise<ClassifyResult> {
   const text = (opts.userMessage ?? "").trim();
-  if (!text) return { tag: "lead", startOn: null, startNote: null };
+  if (!text) return { ...EMPTY };
   try {
     const { text: out } = await openaiChat({
       model: CLASSIFY_MODEL,
@@ -111,7 +155,10 @@ export async function classifyConversation(opts: {
         "- wants_call     = they want to book or schedule a call, appointment, or demo (NOT a start date).\n" +
         "- lead           = anything else (interested, asking questions, negotiating price, vague positivity, a vague 'later' with no date).\n" +
         `Today is ${opts.today}. For starting_later ONLY, resolve their concrete date to a future YYYY-MM-DD; if they gave no concrete date, use tag 'lead'.\n` +
-        'Reply with ONLY compact JSON: {"tag":"...","start_on":"YYYY-MM-DD or null","start_note":"short phrase or null"}. ' +
+        "Separately, whatever the tag, record any day the LEAD committed to pay, sign up, join, or get back in touch:\n" +
+        "- follow_up_on   = that day resolved to a future YYYY-MM-DD. Examples: 'Friday' answering a question about payday, 'when my check hits on the 1st', 'wait til oct 30', 'I'll ping you tomorrow', 'next week' (use the Monday of next week). A day the assistant proposed only counts if the lead agreed to it in this message. Null when they named no day, gave only a vague 'later'/'soon'/'when I can', or spoke about the past.\n" +
+        "- follow_up_note = the reason in 2-4 of their words ('payday', 'retirement deposit', 'will ping you'), or null.\n" +
+        'Reply with ONLY compact JSON: {"tag":"...","start_on":"YYYY-MM-DD or null","start_note":"short phrase or null","follow_up_on":"YYYY-MM-DD or null","follow_up_note":"short phrase or null"}. ' +
         "start_on/start_note are null unless tag is starting_later, and starting_later MUST have a start_on.",
       messages: [
         {
@@ -119,12 +166,12 @@ export async function classifyConversation(opts: {
           content: `Assistant said: ${opts.botReply}\n\nLead replied: ${text}\n\nJSON:`,
         },
       ],
-      maxTokens: 60,
+      maxTokens: 120,
       timeoutMs: 8_000,
       usage: opts.usage,
     });
     return parseClassification(out, opts.today);
   } catch {
-    return { tag: "lead", startOn: null, startNote: null };
+    return { ...EMPTY };
   }
 }

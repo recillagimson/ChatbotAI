@@ -9,6 +9,7 @@ import { pickSectionOverrides } from "@/lib/change-categories";
 import { firstMatchingGroup } from "@/lib/keyword-triggers";
 import { planKeywordForPreview, buildPreviewItems } from "@/lib/trainer-preview";
 import { planLinkFlow, planDeliveryBubbles } from "@/lib/link-flow";
+import { resolveMaxBubbles } from "@/lib/message-split";
 import { findAssetDirectives } from "@/lib/ai-media";
 import { fetchFollowupAssets, buildAssetCatalogBlock } from "@/lib/followup-assets";
 import type { Chatbot, Message, TrainingPair } from "@/lib/types";
@@ -155,7 +156,10 @@ export async function POST(
     // stripped and delivered in place, text split into separate DMs.
     const mediaMatches = bot.ai_media_enabled ? findAssetDirectives(text) : [];
     const linkPlan = planLinkFlow({ replyText: text, chatbot: bot, platform: "instagram", mediaMatches });
-    const items = buildPreviewItems(planDeliveryBubbles(linkPlan.deliver), assetLib);
+    const items = buildPreviewItems(
+      planDeliveryBubbles(linkPlan.deliver, resolveMaxBubbles(bot.max_bubbles)),
+      assetLib
+    );
     // Diagnostics so the owner can SEE why a reply looked "off" - an empty KB
     // (kbChars 0 in retrieval mode = the model got no knowledge base for this
     // message), which prompt path is active, and how many corrections applied.

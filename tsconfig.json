@@ -21,5 +21,5 @@
   // never receives it. But "include": ["**/*.ts"] made `next build` typecheck it
   // anyway, so a rotted local script failed the local build while CI stayed
   // green. Excluding it makes the local build reproduce the Vercel build.
-  "exclude": ["node_modules", "scripts"]
+  "exclude": ["node_modules", "scripts", "mobile"]
 }

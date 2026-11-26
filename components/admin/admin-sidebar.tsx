@@ -7,6 +7,7 @@ import {
   GitPullRequestArrow,
   MessageSquare,
   ClipboardList,
+  CalendarClock,
   ArrowLeft,
   LogOut,
 } from "lucide-react";
@@ -18,6 +19,8 @@ import { HighThriveLockup } from "@/components/brand/highthrive-mark";
 export interface AdminNavCounts {
   requests?: number;
   feedback?: number;
+  /** Promised follow-up dates due today or overdue, across every client. */
+  followups?: number;
 }
 
 interface AdminNavItem {
@@ -38,6 +41,13 @@ const ADMIN_ITEMS: AdminNavItem[] = [
     label: "Clients",
     icon: Users,
     isActive: (p) => p === "/admin" || p.startsWith("/admin/clients"),
+  },
+  {
+    href: "/admin/follow-ups",
+    label: "Follow-ups",
+    icon: CalendarClock,
+    badge: "followups",
+    isActive: (p) => p.startsWith("/admin/follow-ups"),
   },
   {
     href: "/admin/requests",

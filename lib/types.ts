@@ -77,6 +77,7 @@ export interface Chatbot {
   reply_model: string | null;             // admin-only per-bot reactive-reply model override; null/invalid = MODELS.reply() default
   slack_alert_url?: string | null;        // this bot's Slack Incoming Webhook for lead-contact alerts (admin-set; lib/lead-contact-server.ts); optional until the 2026-11-03 slack migration
   force_retrieval: boolean;               // admin-only: force KB vector retrieval regardless of size (needs an indexed KB)
+  max_bubbles?: number | null;            // separate DMs one AI reply may be split into; null/missing/invalid = MAX_BUBBLES env default (lib/message-split.ts resolveMaxBubbles)
   keyword_triggers: KeywordGroup[];       // per-chatbot keyword auto-reply groups (JSONB)
   training_pairs: TrainingPair[];         // Bot Trainer scenario corrections (JSONB)
   keyword_gate_enabled: boolean;          // ON = reply ONLY to DMs matching a keyword group; else silent
@@ -207,6 +208,9 @@ export interface Conversation {
   quality_tag: QualityTag | null;    // owner-set quality rating (good | bad), orthogonal to `tag`; null = unrated
   start_on: string | null;           // starting_later: the date (YYYY-MM-DD) the lead wants to begin; pauses the drip
   start_note: string | null;         // starting_later: the human phrase ("Wednesday", "in a week")
+  follow_up_on: string | null;       // the day the lead promised to pay/join/get back in touch (YYYY-MM-DD), any tag (lib/promised-followups.ts)
+  follow_up_note: string | null;     // their reason in a few words ("payday")
+  follow_up_done_at: string | null;  // when a person marked that follow-up done; hides it from the Follow-ups lists
   lead_phone?: string | null;        // phone number the lead typed in a DM (lib/lead-contact.ts); optional until the 2026-11-03 migration
   lead_email?: string | null;        // email the lead typed in a DM
   lead_contact_at?: string | null;   // when the latest new phone/email was saved

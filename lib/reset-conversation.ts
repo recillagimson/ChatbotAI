@@ -53,6 +53,10 @@ export const FRESH_CONVERSATION_RESET: Record<string, unknown> = {
   link_sent_at: null,
   start_on: null,
   start_note: null,
+  // A promised follow-up date belongs to the wiped transcript.
+  follow_up_on: null,
+  follow_up_note: null,
+  follow_up_done_at: null,
   // Contact details the lead typed belong to the wiped transcript; clearing them
   // also lets a re-test fire the Slack alert again.
   lead_phone: null,

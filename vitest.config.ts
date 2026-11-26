@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     include: [
       "tests/link-flow*.spec.ts",
+      "tests/mobile-auth*.spec.ts",
       "tests/admin-reset-password*.spec.ts",
       "tests/instagram-links*.spec.ts",
       "tests/flow-state*.spec.ts",
@@ -19,6 +20,8 @@ export default defineConfig({
       "tests/kb-access*.spec.ts",
       "tests/conversation-screen*.spec.ts",
       "tests/spam-detect*.spec.ts",
+      "tests/rejection-detect*.spec.ts",
+      "tests/max-bubbles*.spec.ts",
       "tests/script-guard*.spec.ts",
       "tests/intake*.spec.ts",
       "tests/handoff-detect*.spec.ts",
@@ -55,6 +58,7 @@ export default defineConfig({
       "tests/usage-log*.spec.ts",
       "tests/prompt-cache*.spec.ts",
       "tests/model-tiers*.spec.ts",
+      "tests/promised-followups*.spec.ts",
       "tests/lead-contact*.spec.ts",
       "tests/lead-status*.spec.ts",
     ],

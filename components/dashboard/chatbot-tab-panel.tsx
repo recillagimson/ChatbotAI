@@ -252,6 +252,7 @@ export async function ChatbotTabPanel({
                 chatbotId={chatbot.id}
                 initialReplyModel={chatbot.reply_model}
                 initialForceRetrieval={chatbot.force_retrieval}
+                initialMaxBubbles={chatbot.max_bubbles}
               />
             )}
 

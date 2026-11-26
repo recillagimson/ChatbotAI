@@ -1,6 +1,9 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Hourglass, SendHorizontal, Timer } from "lucide-react";
+import { CalendarClock, Hourglass, SendHorizontal, Timer } from "lucide-react";
+import { PromisedFollowupsList } from "@/components/dashboard/promised-followups-list";
+import { loadPromisedFollowups } from "@/lib/promised-followups-server";
+import { todayIso } from "@/lib/promised-followups";
 import { createClient, getCurrentUser } from "@/lib/supabase/server";
 import { getWorkspace } from "@/lib/workspace";
 import { contactDisplayName } from "@/lib/contact";
@@ -89,6 +92,9 @@ export default async function FollowUpsPage({
         description={`Instagram and Facebook stop accepting automated sends ${windowHours} hours after the lead's last message, and stop accepting yours after ${reachDays} days. Everything in between is here - the leads you can still reach by hand.`}
       />
       <PageBody>
+        <Suspense key={`promised|${sp.bot ?? ""}`} fallback={<SkCard className="h-[120px]" />}>
+          <PromisedDates bot={sp.bot ?? null} />
+        </Suspense>
         <Suspense
           key={`${sp.bot ?? ""}|${view}`}
           fallback={<FollowUpsSkeleton />}
@@ -97,6 +103,41 @@ export default async function FollowUpsPage({
         </Suspense>
       </PageBody>
     </PageShell>
+  );
+}
+
+/**
+ * Leads who named a day they'd pay, join or get back in touch - a different list
+ * from the window queue below: these are dated promises the bot recorded
+ * (lib/promised-followups.ts), kept until you press Done. Hidden entirely before
+ * the 2026-10-20 migration, so the page never shows a setup error to a client.
+ */
+async function PromisedDates({ bot }: { bot: string | null }) {
+  const supabase = await createClient();
+  const user = await getCurrentUser();
+  const workspace = await getWorkspace(bot);
+  const result = await loadPromisedFollowups(supabase, {
+    userId: user!.id,
+    botId: workspace?.scopedBotId ?? null,
+  });
+  if (!result.ok) return null;
+  return (
+    <SsCard className="px-[22px] py-5">
+      <SsCardHead
+        titleAs="h2"
+        icon={<CalendarClock className="mt-0.5 h-4 w-4 text-ss-indigo-600" aria-hidden="true" />}
+        title="Promised dates"
+        description="Leads who told your bot a day they'd pay, join or get back to you. Message them on that day, then press Done."
+      />
+      <div className="mt-4">
+        <PromisedFollowupsList
+          items={result.items}
+          today={todayIso()}
+          conversationLinks
+          emptyText="When a lead tells your bot a day they'll pay or come back, they show up here. You can also add a date from any conversation."
+        />
+      </div>
+    </SsCard>
   );
 }
 

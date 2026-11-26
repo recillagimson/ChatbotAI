@@ -763,6 +763,28 @@ export function thinkingDelayMs(elapsedMs: number, thinkingMs: number = THINKING
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** How often a follow-on gap re-checks for a stand-down or a newer lead message. */
+const HURRY_POLL_MS = readMsEnv("HURRY_POLL_MS", 3_000);
+
+/**
+ * Sleep `ms`, calling `check` every HURRY_POLL_MS. Returns the first truthy result early
+ * (a stand-down, "superseded" or "hurry"), or null when the whole gap passed quietly.
+ */
+async function sleepWatching<T>(
+  ms: number,
+  check: () => Promise<T>
+): Promise<T | null> {
+  const end = Date.now() + ms;
+  while (true) {
+    const left = end - Date.now();
+    if (left <= 0) return null;
+    await sleep(Math.min(HURRY_POLL_MS, left));
+    if (Date.now() >= end) return null; // the post-gap check runs next anyway
+    const r = await check();
+    if (r) return r;
+  }
+}
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 /**
@@ -914,7 +936,7 @@ export async function sendManychatSequencePaced(opts: {
    * a legit reply on a transient blip is the worse outcome, and the next item re-checks
    * anyway.
    */
-  shouldAbort?: () => Promise<boolean | "superseded">;
+  shouldAbort?: () => Promise<boolean | "superseded" | "hurry">;
 }): Promise<{ aborted: boolean }> {
   // Normalise: trim text items and drop empties; keep every flow item; keep media items
   // that carry at least one asset (an empty media group is a no-op, so drop it).
@@ -936,9 +958,24 @@ export async function sendManychatSequencePaced(opts: {
   );
   const startedAt = opts.startedAt ?? performance.now();
   let anyFailed = false;
+  // Set once the caller reports "hurry" (the lead wrote again mid-trickle): every remaining
+  // item goes out back to back with no more gaps, so the rest of THIS reply lands before the
+  // newer run's answer instead of interleaving with it.
+  let hurried = false;
+  const check = async (): Promise<boolean | "superseded" | "hurry"> => {
+    if (!opts.shouldAbort) return false;
+    try {
+      return await opts.shouldAbort();
+    } catch (err) {
+      console.error("[manychat] paced stand-down check failed; continuing", err);
+      return false; // fail-open
+    }
+  };
 
   for (let i = 0; i < items.length; i++) {
-    if (pace) {
+    // A result the gap's polling already produced (so the post-gap check isn't repeated).
+    let polled: boolean | "superseded" | "hurry" | null = null;
+    if (pace && !hurried) {
       // Item 0 also waits out the "thinking" pause so the first message lands ~THINKING_MS
       // after the customer's (minus time already spent generating). Later items use their
       // length-scaled gap. Sleep only while the WHOLE gap finishes within budget, else send
@@ -946,7 +983,15 @@ export async function sendManychatSequencePaced(opts: {
       const elapsed = performance.now() - startedAt;
       const wait = i === 0 ? Math.max(gaps[i], thinkingDelayMs(elapsed)) : gaps[i];
       if (pacingFits(elapsed, wait)) {
-        await sleep(wait);
+        if (i > 0 && opts.shouldAbort) {
+          // Follow-on gaps run 10-30s, long enough for the lead to write again. Poll during
+          // the gap so a stand-down or a newer message is seen within HURRY_POLL_MS, not only
+          // after the whole gap (the 2026-11-26 interleave: a "Thanks" typed mid-gap got its
+          // answer pushed BETWEEN this reply's bubbles).
+          polled = await sleepWatching(wait, check);
+        } else {
+          await sleep(wait);
+        }
       }
     }
 
@@ -955,13 +1000,15 @@ export async function sendManychatSequencePaced(opts: {
     // A flow is an item too, so no link goes out after a mute/takeover (a supersede still
     // sends the pending links, below). Fail-open if it throws.
     if (i > 0 && opts.shouldAbort) {
-      let abort: boolean | "superseded" = false;
-      try {
-        abort = await opts.shouldAbort();
-      } catch (err) {
-        console.error("[manychat] paced stand-down check failed; continuing", err);
-      }
-      if (abort) {
+      const abort = polled ?? (await check());
+      if (abort === "hurry") {
+        if (!hurried) {
+          console.log(
+            `[manychat] lead wrote mid-reply: sending items ${i + 1}..${items.length} without gaps`
+          );
+        }
+        hurried = true;
+      } else if (abort) {
         console.log(
           `[manychat] paced send aborted before item ${i + 1}/${items.length} (${abort === "superseded" ? "superseded" : "muted/takeover"})`
         );
