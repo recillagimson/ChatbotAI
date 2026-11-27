@@ -33,6 +33,8 @@ type EditableGroup = {
   on_repeat: KeywordOnRepeat;
   repeat_text: string;
   instruction: string;
+  match_tags: string[];
+  skip_welcome: boolean;
   enabled: boolean;
 };
 
@@ -56,6 +58,8 @@ function toEditable(groups: KeywordGroup[]): EditableGroup[] {
     on_repeat: g.on_repeat ?? "ai",
     repeat_text: g.repeat_text ?? "",
     instruction: g.instruction ?? "",
+    match_tags: normalizeTerms(g.match_tags),
+    skip_welcome: g.skip_welcome === true,
     enabled: g.enabled ?? true,
   }));
 }
@@ -115,6 +119,8 @@ export function KeywordTriggersForm({
         on_repeat: "ai",
         repeat_text: "",
         instruction: "",
+        match_tags: [],
+        skip_welcome: false,
         enabled: true,
       },
     ]);
@@ -164,6 +170,8 @@ export function KeywordTriggersForm({
         on_repeat: g.on_repeat,
         repeat_text: g.on_repeat === "message" ? g.repeat_text.trim() || null : null,
         instruction: g.on_repeat === "instruction" ? g.instruction.trim() || null : null,
+        match_tags: g.match_tags.map((t) => t.trim()).filter(Boolean),
+        skip_welcome: g.skip_welcome,
         enabled: g.enabled,
       });
     }
@@ -310,6 +318,36 @@ export function KeywordTriggersForm({
               variant="outline"
             />
           </div>
+
+          <div className="space-y-1">
+            <Label htmlFor={`kw-tags-${i}`}>ManyChat tags (optional - a tagged contact counts as a match)</Label>
+            <KeywordInput
+              id={`kw-tags-${i}`}
+              value={g.match_tags}
+              onChange={(next) => patch(i, { match_tags: next })}
+              placeholder="Tag name exactly as in ManyChat (e.g. Commented_Fund)"
+              variant="outline"
+            />
+            <p className="text-xs text-muted-foreground">
+              Use this when a ManyChat automation (like a comment keyword) tags the contact before
+              they DM. Whatever they reply then runs this group, even without the keyword.
+            </p>
+          </div>
+
+          <label className="flex items-center justify-between gap-3 rounded border px-3 py-2 text-sm">
+            <span>
+              Skip the welcome voice note
+              <span className="block text-xs text-muted-foreground">
+                When this group matches a new contact&apos;s first message, the AI answers it and no
+                welcome flow is sent.
+              </span>
+            </span>
+            <Switch
+              checked={g.skip_welcome}
+              onCheckedChange={(v) => patch(i, { skip_welcome: v })}
+              aria-label={`Skip the welcome for keyword group ${i + 1}`}
+            />
+          </label>
 
           <div className="space-y-1">
             <Label htmlFor={`kw-firstmode-${i}`}>First reply (the first time someone matches)</Label>

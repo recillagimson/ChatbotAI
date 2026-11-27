@@ -93,6 +93,26 @@ export function firstMatchingGroup(
 }
 
 /**
+ * First ENABLED group (top-down) whose `match_tags` includes one of the contact's
+ * ManyChat tags, or null. Case and surrounding spaces ignored. Used only when no group
+ * matched the text, so a typed keyword always wins over a tag. A null tag list (tags
+ * unreadable) matches nothing.
+ */
+export function firstTagMatchedGroup(
+  groups: KeywordGroup[] | null | undefined,
+  tagNames: string[] | null | undefined
+): KeywordGroup | null {
+  if (!Array.isArray(tagNames) || tagNames.length === 0) return null;
+  const have = new Set(tagNames.map((t) => String(t).trim().toLowerCase()).filter(Boolean));
+  const list = Array.isArray(groups) ? groups : [];
+  for (const g of list) {
+    if (!g?.enabled || !Array.isArray(g.match_tags)) continue;
+    if (g.match_tags.some((t) => have.has(String(t ?? "").trim().toLowerCase()))) return g;
+  }
+  return null;
+}
+
+/**
  * Keyword-only reply mode gate (chatbots.keyword_gate_enabled). A keyword is an
  * ENTRY qualifier, not a per-message filter: a contact "unlocks" the bot by
  * matching a keyword once (becoming a possible lead), and from then on the bot

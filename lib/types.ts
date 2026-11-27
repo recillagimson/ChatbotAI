@@ -133,6 +133,8 @@ export interface KeywordGroup {
   on_repeat: KeywordOnRepeat;          // LATER matches: ai = fall through to AI; message = send repeat_text; instruction = AI + inject instruction
   repeat_text?: string | null;         // canned text for on_repeat="message"
   instruction?: string | null;         // one-line per-turn prompt addition for on_repeat="instruction"
+  match_tags?: string[] | null;        // ManyChat tag names: a contact carrying any of them matches this group even when the text doesn't (e.g. a comment automation tagged them)
+  skip_welcome?: boolean;              // a match never sends the Welcome VM (the AI answers instead)
   enabled: boolean;
 }
 

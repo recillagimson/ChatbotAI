@@ -29,7 +29,7 @@ import {
   buildAssetCatalogBlock,
   responseChannelMedia,
 } from "@/lib/followup-assets";
-import { firstMatchingGroup, keywordGateBlocks } from "@/lib/keyword-triggers";
+import { firstMatchingGroup, firstTagMatchedGroup, keywordGateBlocks } from "@/lib/keyword-triggers";
 import { isSubstantiveInquiry, screenInquiryRelevance, MAX_QUESTION_SCREENS } from "@/lib/question-gate";
 import { hasActiveAccess } from "@/lib/access";
 import {
@@ -52,7 +52,7 @@ import { followUpWrite } from "@/lib/promised-followups";
 import { insertMessageReturningId, markDeliveryFailed } from "@/lib/delivery";
 import { retrySupabase } from "@/lib/retry";
 import { welcomeAction, coerceKeywords } from "@/lib/welcome";
-import { isTaggedBotOff } from "@/lib/bot-off-tag";
+import { readContactTagNames, hasBotOffTag } from "@/lib/bot-off-tag";
 import { matchesResetKeyword } from "@/lib/reset-keyword";
 import { resetConversation } from "@/lib/reset-conversation";
 import { screenDisqualify, decideDisqualify, type ScreenOutcome } from "@/lib/conversation-screen";
@@ -1266,7 +1266,12 @@ export async function POST(request: NextRequest) {
   // from ManyChat itself before anything goes out. Tagged BOT_OFF: record it (the 6-bot-off
   // gate and the follow-up cron then see it) and stay silent. Skipped for a BOT_ON request,
   // which wins. Fail-open: an unreadable answer is "not tagged" (lib/bot-off-tag.ts).
-  if (!botOn && (await isTaggedBotOff({ body: json, subscriberId: body.subscriber_id, apiKey }))) {
+  // The tags read here are reused below for keyword groups that match on a ManyChat tag
+  // (KeywordGroup.match_tags), so that costs no second ManyChat call.
+  const contactTags = botOn
+    ? null
+    : await readContactTagNames({ body: json, subscriberId: body.subscriber_id, apiKey });
+  if (!botOn && hasBotOffTag(contactTags)) {
     if (conversationId) {
       const { error: liveOffErr } = await supabase
         .from("conversations")
@@ -1308,9 +1313,12 @@ export async function POST(request: NextRequest) {
   // inbound is already persisted (step 5) + unread-bumped, so the owner still SEES
   // a gated message in the inbox to answer manually - only the AUTO reply is
   // withheld, like human-takeover.
-  const keywordGroup = baseText
-    ? firstMatchingGroup(baseText, chatbot.keyword_triggers ?? [], chatbot.keyword_strict_enabled ?? false)
-    : null;
+  // A typed keyword wins; otherwise a group can match on a ManyChat tag the contact
+  // carries (e.g. a comment automation tagged them before their first DM).
+  const keywordGroup =
+    (baseText
+      ? firstMatchingGroup(baseText, chatbot.keyword_triggers ?? [], chatbot.keyword_strict_enabled ?? false)
+      : null) ?? firstTagMatchedGroup(chatbot.keyword_triggers ?? [], contactTags);
   // Engaged = matched a keyword before (keyword_fired non-empty). Lead-tagging via
   // is_leads is PARKED (see the note where the branch was), so is_lead is no longer
   // consulted here - engagement is keyword-only.
@@ -1459,6 +1467,7 @@ export async function POST(request: NextRequest) {
         // Reuse the keyword-gate's own match (computed above) so the welcome fires on the
         // SAME rule as the Keywords tab when welcome_use_keyword_triggers is on.
         keywordMatched: !!keywordGroup,
+        skipWelcome: keywordGroup?.skip_welcome === true,
         chatbot: {
           welcome_enabled: chatbot.welcome_enabled,
           welcome_flow_ns: chatbot.welcome_flow_ns,

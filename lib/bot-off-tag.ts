@@ -68,6 +68,22 @@ export async function fetchSubscriberTagNames(
 }
 
 /**
+ * The contact's ManyChat tag names: the body's tags when present, otherwise asked from
+ * ManyChat. null when they can't be read (no key, timeout, error). Never throws.
+ */
+export async function readContactTagNames(opts: {
+  body?: unknown;
+  subscriberId: string;
+  apiKey: string | null;
+  fetchImpl?: typeof fetch;
+}): Promise<string[] | null> {
+  const fromBody = bodyTagNames(opts.body);
+  if (fromBody) return fromBody;
+  if (!opts.apiKey) return null;
+  return fetchSubscriberTagNames(opts.subscriberId, opts.apiKey, { fetchImpl: opts.fetchImpl });
+}
+
+/**
  * Is this contact tagged BOT_OFF in ManyChat right now? Uses the body's tags when present,
  * otherwise asks ManyChat. false on any failure (fail-open).
  */
@@ -77,8 +93,5 @@ export async function isTaggedBotOff(opts: {
   apiKey: string | null;
   fetchImpl?: typeof fetch;
 }): Promise<boolean> {
-  const fromBody = bodyTagNames(opts.body);
-  if (fromBody) return hasBotOffTag(fromBody);
-  if (!opts.apiKey) return false;
-  return hasBotOffTag(await fetchSubscriberTagNames(opts.subscriberId, opts.apiKey, { fetchImpl: opts.fetchImpl }));
+  return hasBotOffTag(await readContactTagNames(opts));
 }

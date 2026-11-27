@@ -44,6 +44,9 @@ export interface WelcomeInput {
   // already computes this (firstMatchingGroup) for the keyword gate; passing it in lets
   // the welcome reuse the EXACT same match when welcome_use_keyword_triggers is on.
   keywordMatched: boolean;
+  // The matched keyword group is set to skip the welcome (KeywordGroup.skip_welcome):
+  // no VM, the AI answers the first message instead.
+  skipWelcome?: boolean;
   chatbot: {
     welcome_enabled: boolean;
     welcome_flow_ns: string | null;
@@ -81,6 +84,7 @@ export function welcomeAction(input: WelcomeInput): WelcomeAction {
   const { chatbot } = input;
   if (!chatbot.welcome_enabled || !chatbot.welcome_flow_ns) return "none";
   if (input.welcomedAt) return "none";
+  if (input.skipWelcome) return "none";
   if (input.entryPoint === "comment") return "welcome_only";
   if (!input.hasMedia) {
     if (isWelcomeOpener(input.text, chatbot.welcome_keywords)) return "welcome_only";
