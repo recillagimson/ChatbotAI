@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { firedGroupBlocksFollowups } from "@/lib/keyword-triggers";
 import { createServiceClient } from "@/lib/supabase/server";
 import {
   evaluateFollowup,
@@ -46,6 +47,7 @@ type FollowupChatbotRow = Pick<
   | "keyword_gate_enabled"
   | "manychat_api_key_enc"
   | "link_buttons_enabled"
+  | "keyword_triggers"
 >;
 
 type CandidateRow = Pick<
@@ -86,7 +88,7 @@ async function run() {
     .from("conversations")
     .select(
       "id, manychat_subscriber_id, contact_name, status, platform, last_message_at, last_followup_at, followup_count, followup_step_index, confirmed_at, bot_off_at, rn_opt_in_at, keyword_fired, tag, memory_summary, known_facts, link_sent_at, " +
-        "chatbots!inner(id, user_id, auto_followup_enabled, auto_followup_days, auto_followup_template, auto_followup_steps, auto_followup_link_steps, auto_followup_loop_last, auto_followup_loop_mode, keyword_gate_enabled, manychat_api_key_enc, link_buttons_enabled)"
+        "chatbots!inner(id, user_id, auto_followup_enabled, auto_followup_days, auto_followup_template, auto_followup_steps, auto_followup_link_steps, auto_followup_loop_last, auto_followup_loop_mode, keyword_gate_enabled, manychat_api_key_enc, link_buttons_enabled, keyword_triggers)"
     )
     .eq("status", "active")
     .is("confirmed_at", null)
@@ -173,6 +175,13 @@ async function run() {
     if (cb.keyword_gate_enabled && !(Array.isArray(row.keyword_fired) && row.keyword_fired.length)) {
       skipped++;
       bump(reasons, "keyword_gated");
+      continue;
+    }
+    // A keyword group set to "No automatic follow-ups" (e.g. a funding lane the drip's
+    // copy doesn't fit): once a contact matched it, the drip never chases them.
+    if (firedGroupBlocksFollowups(cb.keyword_triggers, row.keyword_fired)) {
+      skipped++;
+      bump(reasons, "keyword_no_followups");
       continue;
     }
     const decision = evaluateFollowup(cb, row, now, { rnEnabled: RN_ENABLED });

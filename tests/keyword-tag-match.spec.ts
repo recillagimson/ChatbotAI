@@ -72,3 +72,18 @@ describe("readContactTagNames", () => {
     expect(await readContactTagNames({ body: {}, subscriberId: "1", apiKey: null })).toBeNull();
   });
 });
+
+import { firedGroupBlocksFollowups } from "@/lib/keyword-triggers";
+describe("firedGroupBlocksFollowups", () => {
+  const groups = [group({ id: "fund", no_followups: true }), group({ id: "closer" })];
+  it("blocks once the contact fired a no-follow-up group", () => {
+    expect(firedGroupBlocksFollowups(groups, ["fund"])).toBe(true);
+    expect(firedGroupBlocksFollowups(groups, ["closer", "fund"])).toBe(true);
+  });
+  it("other groups, nothing fired, or bad input do not block", () => {
+    expect(firedGroupBlocksFollowups(groups, ["closer"])).toBe(false);
+    expect(firedGroupBlocksFollowups(groups, [])).toBe(false);
+    expect(firedGroupBlocksFollowups(groups, null)).toBe(false);
+    expect(firedGroupBlocksFollowups(null, ["fund"])).toBe(false);
+  });
+});

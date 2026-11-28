@@ -113,6 +113,19 @@ export function firstTagMatchedGroup(
 }
 
 /**
+ * Did this contact ever match a group that turns off automatic follow-ups?
+ * `firedIds` is conversations.keyword_fired. Total: bad input → false.
+ */
+export function firedGroupBlocksFollowups(
+  groups: KeywordGroup[] | null | undefined,
+  firedIds: unknown
+): boolean {
+  if (!Array.isArray(firedIds) || firedIds.length === 0 || !Array.isArray(groups)) return false;
+  const fired = new Set(firedIds.map(String));
+  return groups.some((g) => g?.no_followups === true && fired.has(String(g.id)));
+}
+
+/**
  * Keyword-only reply mode gate (chatbots.keyword_gate_enabled). A keyword is an
  * ENTRY qualifier, not a per-message filter: a contact "unlocks" the bot by
  * matching a keyword once (becoming a possible lead), and from then on the bot

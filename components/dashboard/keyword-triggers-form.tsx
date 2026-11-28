@@ -35,6 +35,7 @@ type EditableGroup = {
   instruction: string;
   match_tags: string[];
   skip_welcome: boolean;
+  no_followups: boolean;
   enabled: boolean;
 };
 
@@ -60,6 +61,7 @@ function toEditable(groups: KeywordGroup[]): EditableGroup[] {
     instruction: g.instruction ?? "",
     match_tags: normalizeTerms(g.match_tags),
     skip_welcome: g.skip_welcome === true,
+    no_followups: g.no_followups === true,
     enabled: g.enabled ?? true,
   }));
 }
@@ -121,6 +123,7 @@ export function KeywordTriggersForm({
         instruction: "",
         match_tags: [],
         skip_welcome: false,
+        no_followups: false,
         enabled: true,
       },
     ]);
@@ -172,6 +175,7 @@ export function KeywordTriggersForm({
         instruction: g.on_repeat === "instruction" ? g.instruction.trim() || null : null,
         match_tags: g.match_tags.map((t) => t.trim()).filter(Boolean),
         skip_welcome: g.skip_welcome,
+        no_followups: g.no_followups,
         enabled: g.enabled,
       });
     }
@@ -346,6 +350,20 @@ export function KeywordTriggersForm({
               checked={g.skip_welcome}
               onCheckedChange={(v) => patch(i, { skip_welcome: v })}
               aria-label={`Skip the welcome for keyword group ${i + 1}`}
+            />
+          </label>
+
+          <label className="flex items-center justify-between gap-3 rounded border px-3 py-2 text-sm">
+            <span>
+              No automatic follow-ups
+              <span className="block text-xs text-muted-foreground">
+                Contacts who match this group are never chased by the follow-up sequence.
+              </span>
+            </span>
+            <Switch
+              checked={g.no_followups}
+              onCheckedChange={(v) => patch(i, { no_followups: v })}
+              aria-label={`No follow-ups for keyword group ${i + 1}`}
             />
           </label>
 

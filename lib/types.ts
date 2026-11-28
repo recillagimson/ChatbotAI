@@ -135,6 +135,7 @@ export interface KeywordGroup {
   instruction?: string | null;         // one-line per-turn prompt addition for on_repeat="instruction"
   match_tags?: string[] | null;        // ManyChat tag names: a contact carrying any of them matches this group even when the text doesn't (e.g. a comment automation tagged them)
   skip_welcome?: boolean;              // a match never sends the Welcome VM (the AI answers instead)
+  no_followups?: boolean;              // a contact who ever matched this group gets no automatic follow-ups (keyword_fired holds the id)
   enabled: boolean;
 }
 
