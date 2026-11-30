@@ -22,6 +22,7 @@ import { assetToOutbound, stepAssetKeys } from "@/lib/followup-assets";
 import { cleanContactField } from "@/lib/contact";
 import { type Platform, PLATFORM_META, toPlatform, canPushPlatform } from "@/lib/platforms";
 import type { createServiceClient } from "@/lib/supabase/server";
+import { planLinkFlow, linkSentMarker, type LinkFlowConfig } from "@/lib/link-flow";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -374,6 +375,51 @@ export function aiStepWroteNothing(
   return !!step.ai_generate && !(overrideText ?? "").trim() && !selectFlow(step, platform);
 }
 
+/** One send in a follow-up, in order: a text bubble (the step's pictures ride with the
+ *  first one), the pictures alone, or a link flow (the owner's ManyChat button flow). */
+export type FollowupAction =
+  | { kind: "text"; text: string; withAssets: boolean }
+  | { kind: "assets" }
+  | { kind: "flow"; ns: string; name: string | null };
+
+/**
+ * Plan a text follow-up's sends. A link token the text carries (`[[skool_link]]` and the
+ * like, from the bot's link flows) becomes its ManyChat flow at the spot it was written,
+ * exactly like a live reply (lib/link-flow.ts planLinkFlow), so a follow-up can send the
+ * link button on Instagram. Every token is stripped, so none can reach the lead as text,
+ * including one whose flow isn't set for this channel. With no flow firing the result is
+ * one action: the token-free text with the step's pictures, as before. Pure.
+ */
+export function planFollowupDelivery(input: {
+  text: string;
+  hasAssets: boolean;
+  linkFlow?: LinkFlowConfig | null;
+  platform: Platform;
+}): { cleanText: string; actions: FollowupAction[]; fired: { ns: string; name: string | null }[] } {
+  const plan = input.linkFlow
+    ? planLinkFlow({ replyText: input.text, chatbot: input.linkFlow, platform: input.platform })
+    : null;
+  const cleanText = plan ? plan.cleanText : input.text;
+  if (!plan || !plan.fired.length) {
+    const actions: FollowupAction[] =
+      cleanText.trim() || input.hasAssets
+        ? [{ kind: "text", text: cleanText, withAssets: input.hasAssets }]
+        : [];
+    return { cleanText, actions, fired: [] };
+  }
+  const actions: FollowupAction[] = [];
+  let assetsPlaced = !input.hasAssets;
+  for (const step of plan.deliver) {
+    if (step.kind === "flow") actions.push({ kind: "flow", ns: step.ns, name: step.name });
+    else if (step.kind === "text") {
+      actions.push({ kind: "text", text: step.text, withAssets: !assetsPlaced });
+      assetsPlaced = true;
+    }
+  }
+  if (!assetsPlaced) actions.unshift({ kind: "assets" });
+  return { cleanText, actions, fired: plan.fired };
+}
+
 /**
  * Send one drip step (media asset + text caption) and advance state.
  *
@@ -411,7 +457,13 @@ export async function sendFollowup(
   now: Date,
   apiKey: string,
   nextStepIndex: number,
-  opts?: { messageTag?: string; overrideText?: string | null; linkButtons?: boolean }
+  opts?: {
+    messageTag?: string;
+    overrideText?: string | null;
+    linkButtons?: boolean;
+    /** The bot's link-flow config: a link token in the text fires its ManyChat flow. */
+    linkFlow?: LinkFlowConfig | null;
+  }
 ): Promise<string | null> {
   const prevIndex = conversation.followup_step_index ?? 0;
   const prevFollowupAt = conversation.last_followup_at ?? null;
@@ -455,6 +507,17 @@ export async function sendFollowup(
   const outbound = assets
     .map(assetToOutbound)
     .filter((a): a is OutboundAsset => a !== null);
+  // Link tokens in the text become the bot's ManyChat link flows (a step flow ignores the
+  // text, so there is nothing to plan then).
+  const delivery = flow
+    ? null
+    : planFollowupDelivery({
+        text,
+        hasAssets: outbound.length > 0,
+        linkFlow: opts?.linkFlow ?? null,
+        platform,
+      });
+  const sendText = delivery ? delivery.cleanText : text;
 
   // Nothing deliverable: a caption-less step whose asset(s) were ALL deleted from
   // the library (outbound empty AND no caption text). The claim above already
@@ -462,9 +525,26 @@ export async function sendFollowup(
   // (ManyChat would no-op anyway), don't log a phantom "delivered" message, and
   // don't count it as a send. Returning null makes the cron record a skip; the
   // per-key followup_asset_missing diagnostics already fired upstream.
-  if (outbound.length === 0 && !text.trim() && !flow) {
+  if (!flow && !delivery?.actions.length) {
     return null;
   }
+
+  const runAction = async (a: FollowupAction) => {
+    if (a.kind === "flow") {
+      await sendManychatFlow({ subscriberId: conversation.manychat_subscriber_id, flowNs: a.ns, apiKey });
+      return;
+    }
+    await sendManychatMedia({
+      subscriberId: conversation.manychat_subscriber_id,
+      assets: a.kind === "assets" || a.withAssets ? outbound : [],
+      text: a.kind === "text" ? a.text : "",
+      apiKey,
+      platform,
+      messageTag: opts?.messageTag,
+      linkButtons: opts?.linkButtons,
+    });
+  };
+  const actions = delivery?.actions ?? [];
 
   try {
     if (flow) {
@@ -478,15 +558,9 @@ export async function sendFollowup(
         apiKey,
       });
     } else {
-      await sendManychatMedia({
-        subscriberId: conversation.manychat_subscriber_id,
-        assets: outbound,
-        text,
-        apiKey,
-        platform,
-        messageTag: opts?.messageTag,
-        linkButtons: opts?.linkButtons,
-      });
+      // Only the FIRST send can fail the step (revert + retry). Once something reached
+      // the lead, a retry would send it twice, so later sends are best-effort.
+      await runAction(actions[0]);
     }
   } catch (err) {
     // 2a. Send failed: best-effort revert of OUR claim (guarded on the values we
@@ -508,6 +582,13 @@ export async function sendFollowup(
       );
     throw err;
   }
+  for (const a of actions.slice(1)) {
+    try {
+      await runAction(a);
+    } catch (err) {
+      console.error("[followup] later send failed (not retried)", { conversation: conversation.id, kind: a.kind }, err);
+    }
+  }
 
   // 3. Record the outbound message. One row per step (matches the atomic-claim
   // model); the first asset is the representative media. content is NOT NULL -
@@ -523,7 +604,7 @@ export async function sendFollowup(
       : assets.length === 1
         ? `(sent ${assets[0].kind})`
         : `(sent ${assets.length} assets)`;
-  const content = flow ? mediaNote : (text || mediaNote);
+  const content = flow ? mediaNote : (sendText || mediaNote);
   await supabase.from("messages").insert({
     conversation_id: conversation.id,
     role: "assistant",
@@ -535,6 +616,23 @@ export async function sendFollowup(
     media_url: first?.url ?? null,
     media_type: first?.mime ?? null,
   });
+  // A fired link leaves the same "(sent link: ...)" row a live reply does, so the bot's
+  // history shows the button went out and it doesn't send it again on the next turn.
+  for (const f of delivery?.fired ?? []) {
+    await supabase
+      .from("messages")
+      .insert({
+        conversation_id: conversation.id,
+        role: "assistant",
+        content: linkSentMarker(f.name),
+        ai_generated: !!opts?.overrideText,
+        tokens_used: 0,
+      })
+      .then(
+        () => {},
+        () => {}
+      );
+  }
 
   return content;
 }

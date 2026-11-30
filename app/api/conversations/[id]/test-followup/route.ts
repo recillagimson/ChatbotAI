@@ -9,6 +9,7 @@ import {
   stepAssetKeys,
 } from "@/lib/followup-assets";
 import type { Conversation, FollowupAsset } from "@/lib/types";
+import type { LinkFlowConfig } from "@/lib/link-flow";
 
 export const runtime = "nodejs";
 
@@ -18,7 +19,7 @@ type TestChatbot = FollowupChatbot & {
   id: string;
   manychat_api_key_enc: string | null;
   link_buttons_enabled: boolean | null;
-};
+} & LinkFlowConfig;
 
 type TestRow = Pick<
   Conversation,
@@ -58,7 +59,8 @@ export async function POST(
       "id, manychat_subscriber_id, contact_name, platform, status, " +
         "followup_count, followup_step_index, last_followup_at, " +
         "chatbots!inner(id, auto_followup_enabled, auto_followup_days, auto_followup_template, " +
-        "auto_followup_steps, auto_followup_loop_last, auto_followup_loop_mode, manychat_api_key_enc, link_buttons_enabled)"
+        "auto_followup_steps, auto_followup_loop_last, auto_followup_loop_mode, manychat_api_key_enc, link_buttons_enabled, " +
+        "link_flow_enabled, link_flow_ns, link_flow_name, link_flow_ns_fb, link_flow_name_fb, link_flow_token, link_flows)"
     )
     .eq("id", id)
     .single();
@@ -111,7 +113,7 @@ export async function POST(
       apiKey,
       index + 1,
       // no messageTag: in-window test. Mirror the real cron's per-chatbot buttons.
-      { linkButtons: cb.link_buttons_enabled === true }
+      { linkButtons: cb.link_buttons_enabled === true, linkFlow: cb }
     );
     if (content === null) {
       return NextResponse.json({
