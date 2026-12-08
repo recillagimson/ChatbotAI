@@ -82,6 +82,7 @@ export interface Chatbot {
   training_pairs: TrainingPair[];         // Bot Trainer scenario corrections (JSONB)
   keyword_gate_enabled: boolean;          // ON = reply ONLY to DMs matching a keyword group; else silent
   keyword_gate_answer_questions: boolean; // ON (gate only) = also answer a never-engaged stranger who opens with a genuine business question
+  keyword_gate_followers?: boolean;       // ON (default; gate only) = a recorded Instagram follower is answered without a keyword; missing before the 2026-12-04 migration = on
   keyword_strict_enabled: boolean;        // ON = keyword match requires the whole message to equal the keyword (else contains-match)
   followup_flag_enabled: boolean;         // ON = mirror stop-follow-up state to ManyChat tag `ss_no_followup`
   welcome_enabled: boolean;
@@ -136,7 +137,17 @@ export interface KeywordGroup {
   match_tags?: string[] | null;        // ManyChat tag names: a contact carrying any of them matches this group even when the text doesn't (e.g. a comment automation tagged them)
   skip_welcome?: boolean;              // a match never sends the Welcome VM (the AI answers instead)
   no_followups?: boolean;              // a contact who ever matched this group gets no automatic follow-ups (keyword_fired holds the id)
+  working_hours?: WorkingHours | null; // with after_hours_text: outside these hours the set first message is after_hours_text (lib/working-hours.ts)
+  after_hours_text?: string | null;    // set first message sent outside working_hours (mode="message" only)
   enabled: boolean;
+}
+
+/** Days and hours in one timezone. days: 0 = Sunday ... 6 = Saturday; start/end "HH:MM" (start after end spans midnight). */
+export interface WorkingHours {
+  timezone: string;
+  start: string;
+  end: string;
+  days: number[];
 }
 
 /** What the drip does once it reaches the end of the step sequence. */

@@ -12,6 +12,7 @@ import type { FollowupAsset, KeywordGroup } from "./types";
 import type { LinkFlowDelivery } from "./link-flow";
 import { resolveAssetByKey } from "./followup-assets";
 import { isolateLinkBubbles } from "./manychat";
+import { firstReplyTextFor } from "./working-hours";
 
 export type KeywordPreviewPlan =
   | { kind: "none" }
@@ -58,7 +59,7 @@ export function planKeywordForPreview(input: {
   if (!input.alreadyFired) {
     const mode = group.first_reply_mode ?? "message";
     if (mode === "message") {
-      const text = group.first_reply_text?.trim() ?? "";
+      const text = firstReplyTextFor(group, new Date());
       if (text) {
         return {
           kind: "canned",

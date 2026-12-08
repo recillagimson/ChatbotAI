@@ -9,6 +9,20 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { KeywordInput, splitKeywordTerms } from "@/components/ui/keyword-input";
 import type { Chatbot, FollowupAsset, KeywordGroup, KeywordOnRepeat } from "@/lib/types";
+import { DEFAULT_WORKING_HOURS, parseClock } from "@/lib/working-hours";
+
+const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const TIMEZONES: [string, string][] = [
+  ["America/New_York", "Eastern (New York)"],
+  ["America/Chicago", "Central (Chicago)"],
+  ["America/Denver", "Mountain (Denver)"],
+  ["America/Phoenix", "Arizona (Phoenix)"],
+  ["America/Los_Angeles", "Pacific (Los Angeles)"],
+  ["America/Anchorage", "Alaska"],
+  ["Pacific/Honolulu", "Hawaii"],
+  ["Europe/London", "London"],
+  ["Asia/Manila", "Manila"],
+];
 
 /** Flatten a stored keyword array, splitting any comma/newline-joined entry and de-duping. */
 function normalizeTerms(arr: unknown): string[] {
@@ -36,6 +50,12 @@ type EditableGroup = {
   match_tags: string[];
   skip_welcome: boolean;
   no_followups: boolean;
+  after_hours_on: boolean;
+  after_hours_text: string;
+  wh_timezone: string;
+  wh_start: string;
+  wh_end: string;
+  wh_days: number[];
   enabled: boolean;
 };
 
@@ -62,6 +82,12 @@ function toEditable(groups: KeywordGroup[]): EditableGroup[] {
     match_tags: normalizeTerms(g.match_tags),
     skip_welcome: g.skip_welcome === true,
     no_followups: g.no_followups === true,
+    after_hours_on: !!g.working_hours && !!g.after_hours_text?.trim(),
+    after_hours_text: g.after_hours_text ?? "",
+    wh_timezone: g.working_hours?.timezone || DEFAULT_WORKING_HOURS.timezone,
+    wh_start: g.working_hours?.start || DEFAULT_WORKING_HOURS.start,
+    wh_end: g.working_hours?.end || DEFAULT_WORKING_HOURS.end,
+    wh_days: Array.isArray(g.working_hours?.days) ? g.working_hours!.days : DEFAULT_WORKING_HOURS.days,
     enabled: g.enabled ?? true,
   }));
 }
@@ -86,6 +112,10 @@ export function KeywordTriggersForm({
   const [gateEnabled, setGateEnabled] = useState(!!chatbot.keyword_gate_enabled);
   const [answerQuestions, setAnswerQuestions] = useState(!!chatbot.keyword_gate_answer_questions);
   const [strictEnabled, setStrictEnabled] = useState(!!chatbot.keyword_strict_enabled);
+  // Undefined until the 2026-12-04 migration adds the column: hide the switch and never
+  // write it, so the form keeps saving on a database without it.
+  const followersColumn = chatbot.keyword_gate_followers !== undefined;
+  const [answerFollowers, setAnswerFollowers] = useState(chatbot.keyword_gate_followers ?? true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -124,6 +154,12 @@ export function KeywordTriggersForm({
         match_tags: [],
         skip_welcome: false,
         no_followups: false,
+        after_hours_on: false,
+        after_hours_text: "",
+        wh_timezone: DEFAULT_WORKING_HOURS.timezone,
+        wh_start: DEFAULT_WORKING_HOURS.start,
+        wh_end: DEFAULT_WORKING_HOURS.end,
+        wh_days: DEFAULT_WORKING_HOURS.days,
         enabled: true,
       },
     ]);
@@ -162,6 +198,23 @@ export function KeywordTriggersForm({
         setError("A “send a set message” first reply needs a message.");
         return;
       }
+      const afterHours = g.first_reply_mode === "message" && g.after_hours_on;
+      if (afterHours) {
+        if (!g.after_hours_text.trim()) {
+          setError("Write the after-hours message, or turn off “Different message outside working hours”.");
+          return;
+        }
+        const s = parseClock(g.wh_start);
+        const e2 = parseClock(g.wh_end);
+        if (s === null || e2 === null || s === e2) {
+          setError("Working hours need a start and an end time that differ.");
+          return;
+        }
+        if (g.wh_days.length === 0) {
+          setError("Pick at least one working day.");
+          return;
+        }
+      }
       cleaned.push({
         id: g.id,
         keywords,
@@ -176,6 +229,10 @@ export function KeywordTriggersForm({
         match_tags: g.match_tags.map((t) => t.trim()).filter(Boolean),
         skip_welcome: g.skip_welcome,
         no_followups: g.no_followups,
+        working_hours: afterHours
+          ? { timezone: g.wh_timezone, start: g.wh_start, end: g.wh_end, days: [...g.wh_days].sort() }
+          : null,
+        after_hours_text: afterHours ? g.after_hours_text.trim() : null,
         enabled: g.enabled,
       });
     }
@@ -189,6 +246,7 @@ export function KeywordTriggersForm({
         keyword_gate_enabled: gateEnabled,
         keyword_gate_answer_questions: gateEnabled && answerQuestions,
         keyword_strict_enabled: strictEnabled,
+        ...(followersColumn ? { keyword_gate_followers: answerFollowers } : {}),
       })
       .eq("id", chatbot.id);
     setSaving(false);
@@ -258,6 +316,28 @@ export function KeywordTriggersForm({
               affects first contact - once someone is in a conversation, nothing changes.
               This relaxes the &ldquo;private account&rdquo; silence above, so leave it off if you
               want the bot to stay fully silent to everyone without a keyword.
+            </p>
+          </div>
+        )}
+
+        {gateEnabled && followersColumn && (
+          <div className="mt-3 border-t pt-3">
+            <label className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium">Answer new followers without a keyword</span>
+              <Switch
+                checked={answerFollowers}
+                onCheckedChange={(v) => {
+                  markDirty();
+                  setAnswerFollowers(v);
+                }}
+                aria-label="Answer new followers without a keyword"
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">
+              When on, someone who followed your Instagram account (recorded by your &ldquo;Say hi
+              to new followers&rdquo; automation) gets replies even without a keyword, since they
+              are answering your follow message. Turn it off to make followers use a keyword
+              like everyone else.
             </p>
           </div>
         )}
@@ -392,6 +472,96 @@ export function KeywordTriggersForm({
                   onChange={(e) => patch(i, { first_reply_text: e.target.value })}
                   placeholder="Appreciate you! Here's how it works…"
                 />
+              </div>
+
+              <div className="space-y-3 rounded border px-3 py-2">
+                <label className="flex items-center justify-between gap-3 text-sm">
+                  <span>
+                    Different message outside working hours
+                    <span className="block text-xs text-muted-foreground">
+                      Outside the days and hours below, this group sends the after-hours message instead.
+                    </span>
+                  </span>
+                  <Switch
+                    checked={g.after_hours_on}
+                    onCheckedChange={(v) => patch(i, { after_hours_on: v })}
+                    aria-label={`After-hours message for keyword group ${i + 1}`}
+                  />
+                </label>
+                {g.after_hours_on && (
+                  <>
+                    <div className="flex flex-wrap gap-1" role="group" aria-label="Working days">
+                      {DAY_LABELS.map((label, d) => {
+                        const on = g.wh_days.includes(d);
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            aria-pressed={on}
+                            onClick={() =>
+                              patch(i, { wh_days: on ? g.wh_days.filter((x) => x !== d) : [...g.wh_days, d] })
+                            }
+                            className={`min-h-9 rounded-md border px-3 text-sm ${
+                              on ? "border-primary bg-primary text-primary-foreground" : "bg-background"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="space-y-1">
+                        <Label htmlFor={`kw-whstart-${i}`}>From</Label>
+                        <input
+                          id={`kw-whstart-${i}`}
+                          type="time"
+                          value={g.wh_start}
+                          onChange={(e) => patch(i, { wh_start: e.target.value })}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor={`kw-whend-${i}`}>To</Label>
+                        <input
+                          id={`kw-whend-${i}`}
+                          type="time"
+                          value={g.wh_end}
+                          onChange={(e) => patch(i, { wh_end: e.target.value })}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor={`kw-whtz-${i}`}>Timezone</Label>
+                        <select
+                          id={`kw-whtz-${i}`}
+                          value={g.wh_timezone}
+                          onChange={(e) => patch(i, { wh_timezone: e.target.value })}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        >
+                          {!TIMEZONES.some(([v]) => v === g.wh_timezone) && (
+                            <option value={g.wh_timezone}>{g.wh_timezone}</option>
+                          )}
+                          {TIMEZONES.map(([v, label]) => (
+                            <option key={v} value={v}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor={`kw-after-${i}`}>After-hours message</Label>
+                      <Textarea
+                        id={`kw-after-${i}`}
+                        rows={2}
+                        value={g.after_hours_text}
+                        onChange={(e) => patch(i, { after_hours_text: e.target.value })}
+                        placeholder="Thanks! Our team will reach out first thing on the next business day."
+                      />
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="space-y-1">

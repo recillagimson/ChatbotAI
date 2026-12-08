@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     include: [
       "tests/link-flow*.spec.ts",
+      "tests/working-hours*.spec.ts",
       "tests/keyword-tag-match*.spec.ts",
       "tests/mobile-auth*.spec.ts",
       "tests/admin-reset-password*.spec.ts",

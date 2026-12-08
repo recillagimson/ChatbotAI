@@ -30,6 +30,7 @@ import {
   responseChannelMedia,
 } from "@/lib/followup-assets";
 import { firstMatchingGroup, firstTagMatchedGroup, keywordGateBlocks } from "@/lib/keyword-triggers";
+import { firstReplyTextFor } from "@/lib/working-hours";
 import { isSubstantiveInquiry, screenInquiryRelevance, MAX_QUESTION_SCREENS } from "@/lib/question-gate";
 import { hasActiveAccess } from "@/lib/access";
 import {
@@ -1341,12 +1342,11 @@ export async function POST(request: NextRequest) {
   // already-engaged contact never pay for the read. Nothing is written: the follow row
   // is the state. Like forcedOn it adds no keyword_fired, so the follow-up drip still
   // skips them on a gated bot. Fail-closed (isFollower): a failed read stays gated.
-  // ponytail: applies to every gated bot that records follows; add a per-chatbot
-  // switch (like keyword_gate_answer_questions) when an account wants its followers
-  // kept behind the keyword.
+  // keyword_gate_followers (default on; a missing column reads as on) lets an account
+  // keep its followers behind the keyword like everyone else.
   if (
     keywordGateBlocks(chatbot.keyword_gate_enabled ?? false, !!keywordGroup, alreadyEngaged || forcedOn || questionEngaged) &&
-    !(await isFollower(supabase, chatbot.id, body.subscriber_id))
+    !((chatbot.keyword_gate_followers ?? true) && (await isFollower(supabase, chatbot.id, body.subscriber_id)))
   ) {
     // The gate WOULD silence this stranger. Opt-in softening: if they OPENED with a
     // genuine business question, answer it and start the conversation instead of going
@@ -1718,7 +1718,7 @@ export async function POST(request: NextRequest) {
         // Canned first reply (text + optional asset). Guarding on `text` means a
         // text-less group (e.g. its only asset was later deleted) falls through to
         // the AI rather than silently sending nothing yet marking itself fired.
-        const text = keywordGroup.first_reply_text?.trim() ?? "";
+        const text = firstReplyTextFor(keywordGroup, new Date());
         if (canCanned && text) {
           const picture = await sendKeywordCannedReply(
             supabase, conversationId!, body.subscriber_id, text,

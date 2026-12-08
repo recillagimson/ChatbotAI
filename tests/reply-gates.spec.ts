@@ -252,6 +252,14 @@ describe("webhook: the keyword gate and its manual override", () => {
     expect(await reasonFor({ ...GATED, keyword_strict_enabled: true }, {})).toBe("trivial_ack");
   });
 
+  it("keeps a follower behind the keyword when the bot's follower switch is off", async () => {
+    follower = true;
+    expect(await reasonFor({ ...GATED, keyword_gate_followers: false }, {})).toBe("keyword_gate_blocked");
+    expect(await reasonFor({ ...GATED, keyword_gate_followers: true }, {})).toBe("trivial_ack");
+    // The switch only concerns followers: an engaged contact is still answered.
+    expect(await reasonFor({ ...GATED, keyword_gate_followers: false }, { keyword_fired: ["group-1"] })).toBe("trivial_ack");
+  });
+
   it("a follower is still stopped by everything else that stops the bot", async () => {
     follower = true;
     expect(await reasonFor(GATED, { status: "ai_paused" })).toBe("human_takeover");
